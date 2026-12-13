@@ -1,0 +1,287 @@
+---
+title: 'Analysis Report 1: Fertility Rates in Nine Countries'
+author: "Lilias Peacock"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 7, fig.height = 4.5,
+                      fig.align = "center")
+library(tidyverse)
+library(knitr)
+library(plotly)
+library(DT)
+```
+
+*This is the web version of my DS 3100 Analysis Report 1. The figures
+are interactive: hover over any line or bar to read the exact country,
+year and fertility rate, and use the searchable table in Section 5 to
+look up any value behind the figures.*
+
+```{r read-data}
+births_raw <- read_csv("Birth-Rate.csv", show_col_types = FALSE)
+```
+
+# 1. Data
+
+**1. Name and source.** *Fertility rate: births per woman*, from Our
+World in Data
+([Fertility Rate](https://ourworldindata.org/fertility-rate)). The
+page shows no "last updated" date; the latest year in the data is
+`r max(births_raw$Year)`. I downloaded it on September 19, 2026, and
+used the site's country selector to keep `r n_distinct(births_raw$Entity)`
+countries.
+
+**2. Collector and purpose.** The United Nations Population Division
+estimates fertility for every country in its World Population
+Prospects, so that countries can be compared on one consistent
+measure. Years before 1950 come from the Human Fertility Database.
+The data is not generated.
+
+**3. Collection.** The total fertility rate is the number of children
+a woman would have if she had children at each age at that year's
+rates. The UN builds it from birth registrations, censuses and
+household surveys. One row is one country in one year.
+
+**4. Licence.** "You have the permission to use,
+distribute, and reproduce these in any medium, provided the source
+and authors are credited."
+
+**5. Structure.** The file has `r nrow(births_raw)` rows and
+`r ncol(births_raw)` columns: `Entity` (country, chr), `Code`
+(three-letter country code, chr), `Year` (dbl) and
+`Total fertility rate` (births per woman, dbl). The years run from
+`r min(births_raw$Year)` to `r max(births_raw$Year)`, but only four
+countries have data before 1950.
+
+**6. Missing values.** There are `r sum(is.na(births_raw))` missing
+values, and no placeholder values such as `-1` or `999`.
+
+**7. Known issues.** The rates are estimates. For Kenya and India in
+the early decades they are modeled from surveys rather than counted
+from birth records.
+
+**8. Changes made.** See Section 4.
+
+**9. Citation.** Saloni Dattani, Lucas Rodés-Guirao, and Max Roser
+(2025). "Fertility Rate." OurWorldinData.org.
+<https://ourworldindata.org/fertility-rate>. Accessed September 19,
+2026. Original data: UN Population Division (2024), *World Population
+Prospects 2024*.
+
+# 2. Research question
+
+China is known for its one-child policy, but it is not clear from the
+policy dates alone how much of China's fertility decline came before
+or after the policy, or whether China's path is unusual compared with
+other countries. Comparing China with eight other countries shows
+whether its decline stands out and where it ends up today.
+
+**How did China's total fertility rate (births per woman) change from
+1950 to 2023 relative to its 1980 one-child policy, how does that
+change compare with eight other countries, and how far is each
+country above or below the replacement rate of 2.1 births per woman
+in 2023?**
+
+# 3. Variables of interest
+
+```{r variable-numbers, include = FALSE}
+tfr <- births_raw$`Total fertility rate`[births_raw$Year >= 1950]
+```
+
+- `Entity` (nominal, stored as chr): the country. Nine levels:
+  `r combine_words(sort(unique(births_raw$Entity)))`.
+- `Year` (continuous, stored as dbl): year of the estimate, 1950 to
+  `r max(births_raw$Year)` in this report.
+- `Total fertility rate` (continuous, stored as dbl): births per
+  woman; from `r round(min(tfr), 2)` to `r round(max(tfr), 2)` since
+  1950, median `r round(median(tfr), 2)`.
+
+# 4. Data wrangling
+
+I shortened the column names and kept 1950 onward so that all nine
+countries cover the same years. There are no missing values, so
+nothing else was needed.
+
+```{r wrangle}
+births <- births_raw |>
+  rename(country = Entity, year = Year,
+         fertility = `Total fertility rate`) |>
+  filter(year >= 1950)
+
+replacement <- 2.1  
+
+
+tfr_at <- function(ctry, yr) {
+  round(births$fertility[births$country == ctry &
+                           births$year == yr], 2)
+}
+```
+
+This removed `r nrow(births_raw) - nrow(births)` rows, leaving
+`r nrow(births)`.
+
+# 5. Figures and their interpretations
+
+```{r figure-1, fig.cap = "China's total fertility rate, 1950 to 2023. Each point on the line is one year. The dotted vertical lines mark the one-child policy (1980) and the two-child policy (2016). The dashed horizontal line is the replacement rate of 2.1. Most of the decline happened in the 1970s, before the one-child policy."}
+china <- filter(births, country == "China")
+
+p1 <- ggplot(china, aes(x = year, y = fertility,
+                        text = paste0("China, ", year, "<br>",
+                                      round(fertility, 2),
+                                      " births per woman"))) +
+  geom_hline(yintercept = replacement, linetype = "dashed",
+             colour = "grey50") +
+  geom_vline(xintercept = c(1980, 2016), linetype = "dotted") +
+  annotate("text", x = c(1989, 2007), y = 7.5,
+           label = c("One-child policy", "Two-child policy"),
+           size = 3.3) +
+  geom_line(aes(group = 1), linewidth = 0.8) +
+  geom_point(size = 0.6) +
+  labs(x = "Year",
+       y = "Total fertility rate (births per woman)") +
+  theme_minimal()
+
+ggplotly(p1, tooltip = "text")
+```
+
+Figure 1 shows China's fertility rate year by year, which answers the
+first part of the question. Looking at the steep drop
+before the first dotted line, the rate fell from
+`r tfr_at("China", 1970)` births per woman in 1970 to
+`r tfr_at("China", 1980)` in 1980, the year the one-child policy began,
+and then fell more slowly to `r tfr_at("China", 2023)` in 2023. This means most
+of China's decline came before the one-child policy, not after it.
+
+
+```{r figure-2, fig.height = 6, fig.cap = "Total fertility rate from 1950 to 2023 for nine countries, one panel per country on the same scale, ordered from the highest 2023 rate to the lowest. Each line is one country and the dashed line is the replacement rate of 2.1. Every country fell, but China, India, South Korea and Kenya started near 6 to 7 births per woman, while the other five started near 2.5 to 3."}
+p2 <- births |>
+  mutate(country = fct_reorder(country, fertility, .fun = last,
+                               .desc = TRUE)) |>
+  ggplot(aes(x = year, y = fertility, group = country,
+             text = paste0(country, ", ", year, "<br>",
+                           round(fertility, 2), " births per woman"))) +
+  geom_hline(yintercept = replacement, linetype = "dashed",
+             colour = "grey50") +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~ country, ncol = 3) +
+  labs(x = "Year",
+       y = "Births per woman") +
+  theme_minimal()
+
+ggplotly(p2, tooltip = "text")
+```
+
+```{r numbers-2}
+change_table <- births |>
+  filter(year %in% c(1950, 2023)) |>
+  pivot_wider(names_from = year, values_from = fertility,
+              id_cols = country) |>
+  mutate(decline = `1950` - `2023`) |>
+  arrange(desc(decline))
+
+kable(change_table, digits = 2,
+      col.names = c("Country", "1950", "2023", "Decline"),
+      caption = "Total fertility rate (births per woman).")
+```
+
+Figure 2 builds on Figure 1 by putting China next to eight other
+countries on the same scale. The feature to look at is how high each
+line starts. China fell by `r round(change_table$decline[change_table$country == "China"], 2)`
+births per woman between 1950 and 2023, but South Korea fell by even
+more, `r round(change_table$decline[change_table$country == "South Korea"], 2)`,
+while Sweden fell by only
+`r round(change_table$decline[change_table$country == "Sweden"], 2)`
+(Table 1). For the question, this means China's large decline is not
+unusual: every country that started near 6 births per woman fell
+steeply, and the countries that started near 2.5 to 3 changed much
+less.
+
+**Search the data behind Figures 1 to 3.** Type a country or a year
+in the boxes above the columns to check any value in the figures or
+in Table 1.
+
+```{r data-table}
+births |>
+  select(country, year, fertility) |>
+  mutate(fertility = round(fertility, 2)) |>
+  datatable(colnames = c("Country", "Year", "Births per woman"),
+            filter = "top", rownames = FALSE,
+            options = list(pageLength = 10))
+```
+
+```{r figure-3, fig.height = 4, fig.cap = "Total fertility rate in 2023 for each country, sorted from lowest to highest. One bar is one country; the dashed line is the replacement rate of 2.1. Eight of the nine countries are below replacement, and China is second lowest."}
+rates_2023 <- filter(births, year == 2023)
+
+p3 <- ggplot(rates_2023,
+       aes(x = fertility, y = fct_reorder(country, fertility),
+           text = paste0(country, ", 2023<br>", round(fertility, 2),
+                         " births per woman"))) +
+  geom_col(fill = "steelblue") +
+  geom_vline(xintercept = replacement, linetype = "dashed") +
+  labs(x = "Total fertility rate in 2023 (births per woman)",
+       y = "Country") +
+  theme_minimal()
+
+ggplotly(p3, tooltip = "text")
+```
+
+```{r numbers-3}
+n_below  <- sum(rates_2023$fertility < replacement)
+lowest   <- slice_min(rates_2023, fertility, n = 1)
+highest  <- slice_max(rates_2023, fertility, n = 1)
+```
+
+Figure 3 shows where each country stands in 2023. Looking at the dashed line,
+`r n_below` of the nine countries are below the replacement rate of
+2.1. `r lowest$country` is lowest at `r round(lowest$fertility, 2)`
+births per woman, China is second at `r tfr_at("China", 2023)`, and
+`r highest$country` is the only country above replacement, at
+`r round(highest$fertility, 2)`. For the question, this means China
+and South Korea, the two countries that fell from the highest
+starting points to below replacement, are now further below it than
+countries such as Sweden (`r tfr_at("Sweden", 2023)`) that started
+low. The figure shows a single year, so it cannot say whether these
+rates are still falling.
+
+# 6. Discussion
+
+**Summary.** China's fertility rate fell from about 6 to under 3
+births per woman in the 1970s, mostly before the one-child policy
+(Figure 1). That steep fall is shared by the other countries that
+started high, such as South Korea and India, while countries that
+started near 2.5 to 3 declined much less (Figure 2). By 2023, eight
+of the nine countries were below replacement, and China and South
+Korea were the lowest (Figure 3).
+
+**Implications.** A policy cannot be judged from fertility rates alone,
+China's rate was falling fast before 1980, and South Korea fell even
+further without a one-child limit. Anyone comparing countries should
+look at where each one started, not only at its current rate.
+
+**Limitations.** The nine countries were chosen by hand, so they may
+not represent other countries. The rates are estimates, especially in
+the early years for Kenya, India and China. The data contain no
+economic or policy variables, so the report can describe when rates
+fell but not why for every single country.
+
+**Future directions.** Add  GDP per capita data
+for the same nine countries and plot fertility against GDP per capita
+over time, to see whether fertility fell at similar  wealth levels in
+each country.
+
+# 7. Generative AI disclosure
+
+I used Claude (Anthropic) to help draft figures and clean up code.
+
+**Website.** I used Claude (Anthropic) to convert the report into this
+web page: making the figures interactive with plotly, adding the
+searchable table with DT, and writing instructions for publishing it
+on GitHub Pages. The analysis and numbers are the same as in the
+report I handed in.

@@ -1,0 +1,18 @@
+---
+title: "DS 3100 Analysis Reports on the Web"
+author: "Lilias Peacock"
+output: html_document
+---
+
+Web versions of two analysis reports from DS 3100: Fundamentals of
+Data Science, Vanderbilt University, Fall 2026.
+
+- [**Report 1: Fertility Rates in Nine Countries**](report-1.html):
+  how China's fertility rate changed around the one-child policy,
+  compared with eight other countries. Data: Our World in Data / UN
+  World Population Prospects 2024.
+
+- [**Report 2: SAT Scores and College GPA**](report-2.html): whether
+  SAT score predicts college GPA once parental income and education
+  are held fixed, with an interactive prediction tool. Data: the
+  synthetic *Graduation Rate* dataset (Kaggle / Royce Kimmons).

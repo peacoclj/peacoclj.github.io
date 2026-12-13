@@ -1,0 +1,544 @@
+---
+title: 'Analysis Report 2: SAT Scores and College GPA'
+author: "Lilias Peacock"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 6, fig.height = 3.5,
+                      fig.align = "center")
+```
+
+```{r load-packages}
+library(tidyverse)
+library(knitr)
+library(lmtest)
+library(car)
+library(plotly)
+library(crosstalk)
+```
+
+*This is the web version of my DS 3100 Analysis Report 2. In Section 9
+you can set a student's SAT score, parental income and parental
+education, and see the final model's predicted college GPA, with or
+without the influential students left out in Section 8. Because the
+dataset has no formal licence, this page shows figures and model
+results but not the rows of the data.*
+
+```{r read-data}
+grad_raw <- read_csv("graduation_rate.csv", show_col_types = FALSE)
+```
+
+# 1. Data
+
+**1. Name and source.** *Graduation Rate*, posted on Kaggle
+(<https://www.kaggle.com/datasets/rkiattisak/graduation-rate>) and
+made with Royce Kimmons's data generator
+(<https://roycekimmons.com/tools/generated_data/graduation_rate>).
+Downloaded October 12, 2026.
+
+**2. Collector and purpose.** The data were generated for teaching.
+They are synthetic and do not describe real students.
+
+**3. Collection.** Nothing was collected. The generator creates each
+student's values so that they are related to each other. One row is
+one simulated student at a four-year college.
+
+**4. Licence.** The description says the data are for educational
+use. No formal licence is given.
+
+**5. Structure.** The file has `r nrow(grad_raw)` rows and
+`r ncol(grad_raw)` columns: ACT score, SAT score, parental education,
+parental income, high school GPA, college GPA, and years to graduate.
+Parental education is stored as chr and the rest as dbl.
+
+**6. Missing values.** There are `r sum(is.na(grad_raw))` missing
+values and no placeholder codes, so all `r nrow(grad_raw)` rows are
+used in the model.
+
+**7. Known issues.** The data are generated, and the documentation
+does not say how. GPAs are recorded to one decimal and capped at 4.0.
+
+**8. Changes made.** See Section 4.
+
+**9. Citation.** rkiattisak (n.d.). "Graduation Rate." Kaggle.
+<https://www.kaggle.com/datasets/rkiattisak/graduation-rate>. Accessed
+October 12, 2026.
+
+# 2. Research question and hypotheses
+
+Colleges use SAT scores in admissions because they are supposed to
+predict how students will do in college. But SAT scores are also
+higher for students from wealthier, more educated families. If the
+SAT only reflected family background, it would add little once
+income and parental education are known.
+
+**Among students at a four-year college, is SAT total score (points)
+related to college GPA (grade points on a 4.0 scale) when parental
+income (US dollars per year) and parental education are held fixed?**
+
+$H_0$: the true slope of SAT score is 0, with parental income and
+parental education in the model.
+
+$H_A$: the slope is not 0. I expect it to be positive, because the
+SAT measures academic preparation that should carry into college.
+
+# 3. Variables of interest
+
+- `college_gpa`: cumulative college GPA. **Outcome.** Continuous,
+  stored as dbl, in grade points (0 to 4.0). Range
+  `r min(grad_raw[["college gpa"]])` to
+  `r max(grad_raw[["college gpa"]])`, mean
+  `r round(mean(grad_raw[["college gpa"]]), 2)`, SD
+  `r round(sd(grad_raw[["college gpa"]]), 2)`.
+- `sat`: SAT total score. **Predictor of interest.** Continuous,
+  stored as dbl, in points. Range
+  `r min(grad_raw[["SAT total score"]])` to
+  `r max(grad_raw[["SAT total score"]])`, mean
+  `r round(mean(grad_raw[["SAT total score"]]))`, SD
+  `r round(sd(grad_raw[["SAT total score"]]))`.
+- `parent_income`: parents' income. **Other predictor.** Continuous,
+  stored as dbl, in US dollars per year. Range
+  `r min(grad_raw[["parental income"]])` to
+  `r max(grad_raw[["parental income"]])`, mean
+  `r round(mean(grad_raw[["parental income"]]))`, SD
+  `r round(sd(grad_raw[["parental income"]]))`.
+- `parent_edu`: parents' highest education. **Other predictor.**
+  Categorical, read as chr and stored as a factor with six groups
+  (Table 1).
+
+```{r group-sizes}
+grad_raw |>
+  count(`parental level of education`) |>
+  kable(col.names = c("Parental education", "Students"),
+        caption = "Students in each parental education group.")
+```
+
+# 4. Data wrangling
+
+I shortened the column names and added an `id` column so individual students can be identified in the influence
+checks. Parental education is stored as a factor, ordered from least
+to most education, so "some high school" is the reference group.
+
+To make the coefficients easier to read, `sat_100` is SAT in hundreds
+of points and `income_10k` is income in tens of thousands of dollars.
+This only changes the units of the coefficients, not the *p* values.
+
+```{r wrangle}
+edu_order <- c("some high school", "high school", "some college",
+               "associate's degree", "bachelor's degree",
+               "master's degree")
+
+grad <- grad_raw |>
+  rename(sat = `SAT total score`,
+         parent_edu = `parental level of education`,
+         parent_income = `parental income`,
+         college_gpa = `college gpa`) |>
+  mutate(id = row_number(),
+         parent_edu = factor(parent_edu, levels = edu_order),
+         sat_100 = sat / 100,
+         income_10k = parent_income / 10000)
+
+model_data <- grad |>
+  select(id, college_gpa, sat, sat_100, parent_income, income_10k,
+         parent_edu) |>
+  drop_na()
+```
+
+`model_data` has `r nrow(model_data)` rows, so no rows were dropped.
+Every model is fitted to these rows.
+
+# 5. Exploratory analysis
+
+```{r outcome-histogram, fig.height = 3}
+ggplot(model_data, aes(x = college_gpa)) +
+  geom_histogram(binwidth = 0.1) +
+  labs(x = "College GPA (grade points)", y = "Students")
+```
+
+```{r scatterplots, fig.height = 3}
+ggplot(model_data, aes(x = sat, y = college_gpa)) +
+  geom_jitter(height = 0.02, alpha = 0.3) +
+  labs(x = "SAT total score (points)",
+       y = "College GPA (grade points)")
+
+ggplot(model_data, aes(x = parent_income, y = college_gpa)) +
+  geom_jitter(height = 0.02, alpha = 0.3) +
+  labs(x = "Parental income (US dollars per year)",
+       y = "College GPA (grade points)")
+```
+
+```{r edu-boxplot}
+ggplot(model_data, aes(x = college_gpa, y = parent_edu)) +
+  geom_boxplot() +
+  labs(x = "College GPA (grade points)", y = "Parental education")
+```
+
+The group sizes for the boxplot are in Table 1.
+
+```{r correlations}
+cor_table <- model_data |>
+  select(college_gpa, sat, parent_income) |>
+  cor()
+
+kable(cor_table, digits = 2,
+      col.names = c("College GPA", "SAT", "Parental income"),
+      caption = "Pearson correlations.")
+```
+
+College GPA is roughly symmetric with a slightly longer left tail,
+and only `r sum(model_data$college_gpa == 4)` students are at the 4.0
+cap. SAT and income both have a positive, straight-line relationship
+with GPA (r = `r round(cor_table[1, 2], 2)` and
+`r round(cor_table[1, 3], 2)`), with no curve and similar spread
+across the range. I used Pearson correlations because the variables
+are numeric and the relationships look linear. SAT and income are
+only weakly related to each other
+(r = `r round(cor_table[2, 3], 2)`), so overlap should not be a
+problem. GPA tends to be higher for students whose parents have more
+education. The stripes in the scatterplots come from GPA being
+recorded to one decimal.
+
+# 6. The first model
+
+SAT is the predictor of interest. Income is included because family
+resources may help college performance and income is related to SAT.
+Parental education is included because it is related to income and
+may affect college performance on its own.
+
+```{r first-model}
+first_model <- lm(college_gpa ~ sat_100 + income_10k + parent_edu,
+                  data = model_data)
+first_summary <- summary(first_model)
+first_summary
+```
+
+The model explains `r round(first_summary$r.squared, 3)` of the
+variance in college GPA (adjusted $R^2$ =
+`r round(first_summary$adj.r.squared, 3)`). The *F* test of the whole
+model is *F*(`r first_summary$fstatistic[2]`,
+`r first_summary$fstatistic[3]`) =
+`r round(first_summary$fstatistic[1], 1)`, *p* < 0.001. The
+intercept, SAT, income, "high school" and "bachelor's degree" have
+*p* values below 0.05. The other three education groups do not. I
+interpret the coefficients in Section 9.
+
+# 7. Checking the model
+
+```{r add-residuals}
+model_data <- model_data |>
+  mutate(predicted = predict(first_model),
+         residual = residuals(first_model))
+```
+
+## Linearity
+
+```{r residual-plot}
+ggplot(model_data, aes(x = predicted, y = residual)) +
+  geom_point(alpha = 0.3) +
+  geom_hline(yintercept = 0) +
+  labs(x = "Predicted college GPA (grade points)",
+       y = "Residual (grade points)")
+```
+
+The residuals are scattered evenly around 0 with no curve. The
+diagonal stripes come from GPA being recorded to one decimal.
+**Linearity is met.**
+
+## Independence
+
+Each row is a different simulated student, with no repeated students
+and no time order. The only grouping is parental education, so I
+plotted the residuals by group and ran the Durbin-Watson test with
+the rows sorted by group.
+
+```{r residuals-by-group, fig.height = 3}
+ggplot(model_data, aes(x = residual, y = parent_edu)) +
+  geom_boxplot() +
+  geom_vline(xintercept = 0) +
+  labs(x = "Residual (grade points)", y = "Parental education")
+```
+
+```{r durbin-watson}
+sorted_data <- arrange(model_data, parent_edu)
+sorted_model <- lm(college_gpa ~ sat_100 + income_10k + parent_edu,
+                   data = sorted_data)
+dw <- dwtest(sorted_model)
+```
+
+The residuals in each group are centered on 0 with similar spread.
+DW = `r round(dw$statistic, 2)`, p = `r round(dw$p.value, 2)`.
+The null hypothesis is that neighboring residuals are not correlated,
+and we do not reject it. Independence is met.
+
+## Equal variance
+
+```{r breusch-pagan}
+bp <- bptest(first_model)
+```
+
+In the residual plot above, the spread stays about the same from left
+to right, with no funnel. *BP* = `r round(bp$statistic, 2)`
+(df = `r bp$parameter`), *p* = `r round(bp$p.value, 2)`. The null
+hypothesis is that the residual variance is the same everywhere, and
+we do not reject it. **Equal variance is met.**
+
+## Normality
+
+```{r qq-plot}
+ggplot(model_data, aes(sample = residual)) +
+  stat_qq(alpha = 0.4) +
+  stat_qq_line() +
+  labs(x = "Theoretical quantiles", y = "Residual (grade points)")
+
+sw <- shapiro.test(residuals(first_model))
+```
+
+The points follow the line in the middle but bend away at both ends:
+the residuals are slightly left-skewed. *W* =
+`r round(sw$statistic, 3)`, *p* = `r signif(sw$p.value, 2)`. The null
+hypothesis is that the residuals are normal, and we reject it.
+**Normality is not met**, but the departure is small, and with
+`r nrow(model_data)` rows the *p* values are still close to right.
+
+## Overlap between predictors
+
+```{r vif}
+# VIF for SAT by hand
+sat_on_others <- lm(sat_100 ~ income_10k + parent_edu,
+                    data = model_data)
+vif_sat <- 1 / (1 - summary(sat_on_others)$r.squared)
+vif_sat
+
+vif_table <- vif(first_model)
+vif_table
+```
+
+The VIF for SAT is `r round(vif_sat, 2)`, both by hand and from
+`vif()`. For income it is
+`r round(vif_table["income_10k", "GVIF"], 2)`, and for parental
+education the squared `GVIF^(1/(2*Df))` is
+`r round(vif_table["parent_edu", 3]^2, 2)`. All are well below 5, so
+**the overlap between predictors is small.**
+
+## Influence
+
+```{r influence}
+n <- nrow(model_data)
+p <- length(coef(first_model))
+
+model_data <- model_data |>
+  mutate(cook = cooks.distance(first_model),
+         dffits = dffits(first_model),
+         dfbetas_sat = dfbetas(first_model)[, "sat_100"],
+         past_all = cook > 4 / n &
+           abs(dffits) > 2 * sqrt(p / n) &
+           abs(dfbetas_sat) > 2 / sqrt(n))
+
+model_data |>
+  summarize(past_cook = sum(cook > 4 / n),
+            past_dffits = sum(abs(dffits) > 2 * sqrt(p / n)),
+            past_dfbetas = sum(abs(dfbetas_sat) > 2 / sqrt(n)),
+            past_all_three = sum(past_all)) |>
+  kable(caption = "Observations past each rule of thumb.")
+```
+
+`r sum(model_data$past_all)` students are past all three rules. They
+are students whose GPA is far from what the model predicts. Their
+values are all within the possible ranges, so they are real
+observations, not errors. Section 8 checks whether they change the
+result.
+
+# 8. Remediation
+
+**Normality.** I did not transform GPA. The skew is small, a log
+would make the left skew worse, and with `r n` rows the *p* values
+are close to right anyway.
+
+**Influential observations.** I fitted the model again without the
+`r sum(model_data$past_all)` students past all three rules.
+
+```{r refit, echo = FALSE}
+without_data <- filter(model_data, !past_all)
+refit <- lm(college_gpa ~ sat_100 + income_10k + parent_edu,
+            data = without_data)
+
+compare <- tibble(
+  Model = c("First model", "Without influential"),
+  Rows = c(nrow(model_data), nrow(without_data)),
+  `SAT slope` = c(coef(first_model)["sat_100"], coef(refit)["sat_100"]),
+  `R squared` = c(first_summary$r.squared, summary(refit)$r.squared))
+kable(compare, digits = 3,
+      caption = "Sensitivity analysis.")
+```
+
+SAT's slope barely changes
+(`r round(coef(first_model)["sat_100"], 3)` to
+`r round(coef(refit)["sat_100"], 3)`), stays positive, and its
+*p* value stays below 0.001. $R^2$ rises from
+`r round(first_summary$r.squared, 3)` to
+`r round(summary(refit)$r.squared, 3)`, which is expected when the
+largest residuals are removed. The answer does not depend on these
+students, so I keep them.
+
+# 9. The final model and its interpretation
+
+Nothing in Section 8 changed the answer, so the final model is the
+first model.
+
+```{r final-model}
+final_model <- lm(college_gpa ~ sat_100 + income_10k + parent_edu,
+                  data = model_data)
+final_summary <- summary(final_model)
+b <- coef(final_model)
+
+kable(coef(final_summary), digits = 4,
+      col.names = c("Estimate", "Std. error", "t", "p"),
+      caption = "Coefficients of the final model.")
+```
+
+**Fit.** $R^2$ = `r round(final_summary$r.squared, 3)`, adjusted
+$R^2$ = `r round(final_summary$adj.r.squared, 3)`. The residual
+standard error is `r round(sigma(final_model), 3)` grade points, so a
+typical prediction is off by about that much. *F*(`r final_summary$fstatistic[2]`,
+`r final_summary$fstatistic[3]`) =
+`r round(final_summary$fstatistic[1], 1)`, *p* < 0.001.
+
+**Coefficients**, each with the other predictors held fixed:
+
+- **SAT:** each additional 100 points is associated with a GPA
+  `r round(b["sat_100"], 3)` grade points higher.
+- **Income:** each additional \$10,000 is associated with a GPA
+  `r round(b["income_10k"], 3)` grade points higher.
+- **Parental education:** each group is compared with "some high
+  school". "High school" is `r round(b["parent_eduhigh school"], 3)`
+  grade points higher and "bachelor's degree" is
+  `r round(abs(b["parent_edubachelor's degree"]), 3)` lower. The
+  other groups are not significantly different. Once income is held
+  fixed, education no longer shows a clear pattern, which suggests
+  most of the education gap in the boxplot comes through income.
+- **Intercept:** `r round(b["(Intercept)"], 2)`, the predicted GPA
+  for a student with an SAT of 0 and parents with no income and some
+  high school. No student is like this, so it has no real meaning.
+
+**Try the model yourself.** Choose a parental education level and a
+parental income in the boxes on the left, and tick one or both
+models. Each dot is the model's predicted GPA at one SAT score, with
+the other two predictors held where you set them; hover over a dot to
+read it, and drag the SAT slider to narrow to the scores you want.
+Whatever income and education you choose, the predicted GPA rises by
+about `r round(b["sat_100"], 3)` grade points for every 100 SAT
+points, and the two models' predictions almost overlap, which is the
+result of the sensitivity comparison in Section 8.
+
+```{r predict-control, echo = FALSE}
+# Predictions computed in advance for a grid of values (no server needed)
+inc_levels <- round(quantile(model_data$parent_income,
+                             c(0.10, 0.25, 0.50, 0.75, 0.90)), -3)
+
+grid <- expand_grid(
+    model = c("All students", "Without influential students"),
+    parent_edu = factor(edu_order, levels = edu_order),
+    parent_income = unname(inc_levels),
+    sat = seq(floor(min(model_data$sat) / 10) * 10,
+              ceiling(max(model_data$sat) / 10) * 10, by = 10)) |>
+  mutate(sat_100 = sat / 100,
+         income_10k = parent_income / 10000)
+
+grid$pred <- ifelse(grid$model == "All students",
+                    predict(final_model, newdata = grid),
+                    predict(refit, newdata = grid))
+
+grid <- grid |>
+  mutate(pred = round(pred, 2),
+         income = factor(scales::dollar(parent_income),
+                         levels = scales::dollar(sort(unique(parent_income)))),
+         label = paste0(model, "<br>SAT ", sat, "<br>",
+                        parent_edu, ", ", income, "<br>",
+                        "Predicted GPA: ", pred))
+
+shared <- SharedData$new(grid)
+
+bscols(widths = c(4, 8),
+  list(
+    filter_select("edu", "Parental education", shared, ~parent_edu,
+                  multiple = FALSE),
+    filter_select("inc", "Parental income (per year)", shared, ~income,
+                  multiple = FALSE),
+    filter_checkbox("mod", "Model", shared, ~model),
+    filter_slider("sat", "SAT total score", shared, ~sat, step = 10)
+  ),
+  plot_ly(shared, x = ~sat, y = ~pred, color = ~model,
+          colors = c("steelblue", "darkorange"),
+          type = "scatter", mode = "markers",
+          text = ~label, hoverinfo = "text") |>
+    layout(xaxis = list(title = "SAT total score (points)"),
+           yaxis = list(title = "Predicted college GPA"),
+           legend = list(orientation = "h", y = -0.25))
+)
+```
+
+**The hypothesis test.** For SAT, *t* =
+`r round(coef(final_summary)["sat_100", "t value"], 2)`, *p* < 0.001.
+If SAT's true slope were 0, a *t* this large would almost never
+happen by chance, so we reject $H_0$. The slope is positive, as
+expected.
+
+**What SAT adds.**
+
+```{r what-sat-adds}
+without_sat <- lm(college_gpa ~ income_10k + parent_edu,
+                  data = model_data)
+delta_r2 <- final_summary$r.squared - summary(without_sat)$r.squared
+anova(without_sat, final_model)
+```
+
+Without SAT, $R^2$ is `r round(summary(without_sat)$r.squared, 3)`;
+with it, `r round(final_summary$r.squared, 3)`. So $\Delta R^2$ =
+`r round(delta_r2, 3)`: SAT explains about `r round(100 * delta_r2)`%
+of the variance in GPA beyond income and parental education. The
+*F* test from `anova()` has the same *p* value as SAT's *t* test,
+because *F* = *t*$^2$.
+
+**Assumptions.** Linearity, independence and equal variance are met.
+Normality is slightly off, which matters little with `r n` rows.
+
+# 10. Discussion
+
+**Summary.** SAT score is related to college GPA when parental income
+and education are held fixed: each 100 points goes with about
+`r round(b["sat_100"], 2)` more grade points. We reject $H_0$
+(*p* < 0.001), and SAT explains about `r round(100 * delta_r2)`% of
+the variance beyond family background. The result holds without the
+influential students.
+
+**Implications.** In these data the SAT is not just a stand-in for
+family background. But the model leaves most of the variation
+unexplained ($R^2$ = `r round(final_summary$r.squared, 2)`), so the
+SAT alone would be a weak way to judge a single student.
+
+**Limitations.** The data are synthetic, so the model may only be
+picking up the rules used to generate them, and the results say
+nothing certain about real students. There are no variables for
+major, study time or motivation, which could affect both SAT and GPA.
+The model shows an association, not that raising an SAT score would
+raise GPA.
+
+**Future direction.** Fit the same model to real student records
+with first-year college GPA, and add high school GPA as a predictor,
+to see how much the SAT adds beyond high school grades.
+
+# 11. Generative AI disclosure
+
+I used Claude to make an outline of the report from previous labs as well as clean up final product so it was structured well without errors.
+
+**Website.** I used Claude (Anthropic) to convert the report into this
+web page: writing the interactive prediction tool in Section 9 (plotly
+and crosstalk) and instructions for publishing it on GitHub Pages. The
+analysis and numbers are the same as in the report I handed in.
